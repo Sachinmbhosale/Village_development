@@ -1,0 +1,30 @@
+:root { --gp-green:#1b5e3b; --gp-light:#f3ead0; --gp-accent:#c8962e; --gp-cream:#fbf5e1; --gp-ochre:#f1e3b8; --gp-brown:#5a4520; }
+body { background:var(--gp-cream); color:#3b3220; }
+.gp-nav { background:#8a6a1f; }
+.gp-nav .nav-link { color:#fbf1d0; }
+.gp-nav .nav-link.active, .gp-nav .nav-link:hover { color:#fff; border-bottom:2px solid #fff3c4; }
+.gp-footer { background:#6b5320; color:#f6ecc9; }
+h2.sec { color:var(--gp-brown); border-left:5px solid var(--gp-accent); padding-left:10px; margin:0 0 1rem; }
+.slide { height:320px; display:flex; align-items:center; justify-content:center; text-align:center; color:#fff; border-radius:.5rem; padding:2rem; }
+.slide h2 { text-shadow:0 2px 6px rgba(0,0,0,.4); }
+.stat { background:var(--gp-ochre); border-radius:.5rem; padding:1rem; text-align:center; box-shadow:0 1px 4px rgba(90,69,32,.15); }
+.stat b { font-size:1.8rem; color:var(--gp-brown); display:block; }
+.card, .card-gp { background:#fffaf0; border:0; box-shadow:0 1px 4px rgba(90,69,32,.18); }
+.table, .table > :not(caption) > * > * { background-color:#fffaf0 !important; }
+.table-success, .table-success > th { background-color:var(--gp-ochre) !important; }
+.form-control, .form-select { background-color:#fffdf5; border-color:#dccb97; }
+.list-group-item { background:#fffaf0; }
+.list-group-item.active { background:#8a6a1f; border-color:#8a6a1f; }
+.tile { height:140px; border-radius:.5rem; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#fff; cursor:pointer; font-size:2.2rem; text-align:center; }
+.tile small { font-size:.75rem; padding:0 .5rem; }
+.chat-box { height:320px; overflow-y:auto; background:#fffaf0; border:1px solid #dccb97; border-radius:.5rem; padding:.75rem; }
+.msg { margin-bottom:.5rem; padding:.4rem .7rem; border-radius:.6rem; background:var(--gp-light); max-width:85%; }
+.msg.me { background:#f6dfa0; margin-left:auto; }
+.bar { height:18px; background:#a8801f; border-radius:4px; }
+.btn-success { background:#8a6a1f; border-color:#8a6a1f; }
+.btn-success:hover { background:#6b5320; border-color:#6b5320; }
+.btn-outline-success { color:#8a6a1f; border-color:#8a6a1f; }
+.btn-outline-success:hover { background:#8a6a1f; border-color:#8a6a1f; color:#fff; }
+.text-success { color:#8a6a1f !important; }
+.badge.text-bg-success { background:#8a6a1f !important; }
+@media print { nav, footer, .no-print { display:none !important; } }
