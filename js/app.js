@@ -19,6 +19,53 @@
   const val = id => ($(id) ? $(id).value.trim() : "");
   const grads = ["#1b5e3b,#4c9a6a", "#8a4b08,#e0a030", "#1f4e79,#5b9bd5", "#6a1b4d,#c25a9a", "#3d5a1b,#9ac24c", "#7a2e2e,#d17a5a"];
   const grad = i => `background:linear-gradient(135deg,${grads[i % grads.length]})`;
+  // ---------- video / audio storage ----------
+  // localStorage only holds ~5 MB, so MP4/MP3 files are kept in IndexedDB (much larger quota).
+  // Events store only a reference: e.media = [{ key, kind: "video" | "audio", name }].
+  const MAX_MEDIA_MB = 300;
+  const MDB = {
+    db: null,
+    open() {
+      return this.db ? Promise.resolve(this.db) : new Promise((ok, no) => {
+        const r = indexedDB.open("gp_media", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("files", { autoIncrement: true });
+        r.onsuccess = () => ok(this.db = r.result);
+        r.onerror = () => no(r.error);
+      });
+    },
+    run(mode, fn) {
+      return this.open().then(db => new Promise((ok, no) => {
+        const tx = db.transaction("files", mode), req = fn(tx.objectStore("files"));
+        tx.oncomplete = () => ok(req.result); tx.onerror = () => no(tx.error); tx.onabort = () => no(tx.error);
+      }));
+    },
+    put(blob) { return this.run("readwrite", s => s.add(blob)); },
+    get(k) { return this.run("readonly", s => s.get(k)); },
+    del(k) { return this.run("readwrite", s => s.delete(k)); },
+    clear() { return this.run("readwrite", s => s.clear()); }
+  };
+  const mediaKind = f => {
+    if (/^video\//.test(f.type) || /\.(mp4|m4v|webm|mov)$/i.test(f.name)) return "video";
+    if (/^audio\//.test(f.type) || /\.(mp3|m4a|wav|ogg|aac)$/i.test(f.name)) return "audio";
+    return null;
+  };
+  let mediaUrls = [];
+  const mediaSlots = e => (e.media || []).map(m => `<div class="mb-2" data-media="${m.key}" data-kind="${m.kind}"><small class="text-muted">Loading ${esc(m.name)}…</small></div>`).join("");
+  function fillMedia(root) {
+    root.querySelectorAll("[data-media]").forEach(el => {
+      MDB.get(+el.dataset.media).then(blob => {
+        if (!blob) { el.innerHTML = "<small class='text-danger'>This file is not stored in this browser.</small>"; return; }
+        const url = URL.createObjectURL(blob); mediaUrls.push(url);
+        el.innerHTML = el.dataset.kind === "audio" ? `<audio controls class="w-100" src="${url}"></audio>` : `<video controls class="w-100 rounded" src="${url}"></video>`;
+      }).catch(() => { el.innerHTML = "<small class='text-danger'>Could not load this file.</small>"; });
+    });
+  }
+  // Resize an uploaded image so it fits in browser storage; returns a JPEG data URL.
+  function resizeImage(file, maxW, cb) {
+    const fr = new FileReader(), img = new Image();
+    fr.onload = () => { img.onload = () => { const r = Math.min(1, maxW / img.width), c = document.createElement("canvas"); c.width = img.width * r; c.height = img.height * r; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); cb(c.toDataURL("image/jpeg", 0.7)); }; img.src = fr.result; };
+    fr.readAsDataURL(file);
+  }
   const badge = s => {
     const m = { Completed: "success", "In Progress": "primary", Approved: "info", Proposed: "secondary", "Under Review": "warning", "On Hold": "dark", Rejected: "danger" };
     return `<span class="badge text-bg-${m[s] || "secondary"}">${esc(s)}</span>`;
@@ -50,10 +97,21 @@
     const past = pubEvents().filter(e => e.date < today()).sort((a, b) => b.date.localeCompare(a.date));
     const slides = [S.village.name, S.village.gp, "Transparent Development", "Active Public Participation"];
     const done = S.projects.filter(p => p.status === "Completed").length;
+    const banners = S.banners || [];
+    // Admin-uploaded banner photos (Admin > Homepage) are shown without text.
+    // With no photos, the original coloured slides with text are shown.
+    const heroSlides = banners.length
+      ? banners.map(b => `<div class="slide" style="background:url('${b}') center/cover no-repeat"></div>`)
+      : slides.map((t, i) => `<div class="slide" style="${grad(i)}"><div><h2>${esc(t)}</h2><p class="lead mb-0">One Digital Platform • One Village • Better Planning</p></div></div>`);
+    const many = heroSlides.length > 1;
     return `
-    <div id="hero" class="carousel slide mb-4" data-bs-ride="carousel"><div class="carousel-inner">
-      ${slides.map((t, i) => `<div class="carousel-item ${i ? "" : "active"}" data-bs-interval="3500"><div class="slide" style="${grad(i)}"><div><h2>${esc(t)}</h2><p class="lead mb-0">One Digital Platform • One Village • Better Planning</p></div></div></div>`).join("")}
-    </div></div>
+    <div id="hero" class="carousel slide mb-4"><div class="carousel-inner">
+      ${heroSlides.map((s, i) => `<div class="carousel-item ${i ? "" : "active"}">${s}</div>`).join("")}
+    </div>
+    ${many ? `<button class="carousel-control-prev" type="button" data-bs-target="#hero" data-bs-slide="prev"><span class="carousel-control-prev-icon"></span><span class="visually-hidden">Previous</span></button>
+    <button class="carousel-control-next" type="button" data-bs-target="#hero" data-bs-slide="next"><span class="carousel-control-next-icon"></span><span class="visually-hidden">Next</span></button>
+    <div class="carousel-indicators">${heroSlides.map((_, i) => `<button type="button" data-bs-target="#hero" data-bs-slide-to="${i}" class="${i ? "" : "active"}" aria-label="Slide ${i + 1}"></button>`).join("")}</div>` : ""}
+    </div>
     <div class="row g-3 mb-4">
       ${[["Events recorded", pubEvents().length], ["Projects", S.projects.length], ["Completed", done], ["Open suggestions", S.suggestions.filter(s => !["Completed", "Not Accepted"].includes(s.status)).length]]
         .map(([l, n]) => `<div class="col-6 col-md-3"><div class="stat"><b>${n}</b>${l}</div></div>`).join("")}
@@ -133,12 +191,14 @@
     pubEvents().forEach((e, i) => {
       const hit = (e.name + e.category + e.desc + e.date).toLowerCase().includes(q);
       if (!hit) return;
-      (e.photos && e.photos.length ? e.photos : [null]).forEach(ph => items.push({ e, ph, i }));
+      (e.photos || []).forEach(ph => items.push({ e, ph, i }));
+      (e.media || []).forEach(m => items.push({ e, m, i }));
+      if (!(e.photos || []).length && !(e.media || []).length) items.push({ e, ph: null, i });
     });
     return `<h2 class="sec">Photo &amp; Video Gallery</h2>
     <input id="gq" class="form-control mb-3" placeholder="Search by event, year (e.g. 2025) or keyword" value="${esc(window._gq || "")}" oninput="GP.gFilter()">
     <div class="row g-3" id="glist">${items.map((it, k) => `<div class="col-6 col-md-3"><div class="tile" style="${it.ph ? `background:url('${it.ph}') center/cover` : grad(it.i)}" onclick="GP.photo(${it.e.id},${k})">
-      ${it.ph ? "" : it.e.icon}<small class="mt-1 bg-dark bg-opacity-50 rounded">${esc(it.e.name)} (${esc(it.e.date.slice(0, 4))})</small></div></div>`).join("") || "<p>Nothing found.</p>"}</div>
+      ${it.ph ? "" : it.m ? (it.m.kind === "audio" ? '<i class="bi bi-music-note-beamed"></i>' : '<i class="bi bi-play-circle-fill"></i>') : it.e.icon}<small class="mt-1 bg-dark bg-opacity-50 rounded">${esc(it.e.name)} (${esc(it.e.date.slice(0, 4))})</small></div></div>`).join("") || "<p>Nothing found.</p>"}</div>
     <p class="small text-muted mt-2">Only authorised admins upload media. Private-event media is never shown here.</p>`;
   };
 
@@ -239,7 +299,7 @@
       <button class="btn btn-success" onclick="GP.login()">Login</button>
       <p class="small text-muted mt-2 mb-0">Demo: admin / admin123. Client-side only, not secure.</p></div></div>`;
     const tab = window._tab || "dash";
-    const tabs = [["dash", "Dashboard"], ["sug", "Suggestions"], ["cmp", "Complaints"], ["ev", "Events"], ["prj", "Projects"], ["ann", "Announcements"], ["poll", "Polls"], ["mod", "Moderation"], ["rep", "Reports"], ["sys", "Backup & Audit"]];
+    const tabs = [["dash", "Dashboard"], ["sug", "Suggestions"], ["cmp", "Complaints"], ["ev", "Events"], ["prj", "Projects"], ["ann", "Announcements"], ["poll", "Polls"], ["mod", "Moderation"], ["rep", "Reports"], ["home", "Homepage"], ["sys", "Backup & Audit"]];
     return `<div class="d-flex justify-content-between"><h2 class="sec">Administration</h2><button class="btn btn-sm btn-outline-danger align-self-start" onclick="GP.logout()">Logout</button></div>
     <ul class="nav nav-pills mb-3 flex-wrap">${tabs.map(([k, l]) => `<li class="nav-item"><a class="nav-link ${k === tab ? "active bg-success" : "text-success"}" href="#" onclick="GP.tab('${k}');return false">${l}</a></li>`).join("")}</ul>
     ${ADM[tab]()}`;
@@ -273,8 +333,15 @@
       <div class="col-12"><button class="btn btn-success" onclick="GP.addEvent()">Add</button></div></div></div></div>
       ${S.events.map(e => `<div class="card card-gp mb-2"><div class="card-body py-2 d-flex flex-wrap justify-content-between align-items-center gap-2"><span>${e.icon} <b>${esc(e.name)}</b> ${esc(e.date)} <span class="badge text-bg-${e.status === "approved" ? "success" : "warning"}">${esc(e.status)}</span> <span class="badge text-bg-light border">${esc(e.visibility)}</span></span>
       <span><label class="btn btn-sm btn-outline-secondary mb-0">Add photo<input type="file" accept="image/*" hidden onchange="GP.photoUpload(${e.id},this)"></label>
+      <label class="btn btn-sm btn-outline-secondary mb-0">Add video / audio<input type="file" accept="video/*,audio/*,.mp4,.mp3,.m4a,.mov,.webm,.wav" hidden onchange="GP.mediaUpload(${e.id},this)"></label>
       <button class="btn btn-sm btn-outline-success" onclick="GP.toggleEv(${e.id})">${e.status === "approved" ? "Unpublish" : "Approve"}</button>
-      <button class="btn btn-sm btn-outline-danger" onclick="GP.delEv(${e.id})">Delete</button></span></div></div>`).join("")}`,
+      <button class="btn btn-sm btn-outline-danger" onclick="GP.delEv(${e.id})">Delete</button></span>
+      ${(e.photos || []).length || (e.media || []).length ? `<div class="w-100 small text-muted">${(e.photos || []).length} photo(s)${(e.media || []).map((m, i) => ` • ${m.kind === "audio" ? "🎵" : "🎬"} ${esc(m.name)} <a href="#" class="text-danger" onclick="GP.delMedia(${e.id},${i});return false">remove</a>`).join("")}</div>` : ""}</div></div>`).join("")}`,
+    home: () => `<div class="card card-gp mb-3"><div class="card-body"><h5>Homepage banner photos</h5>
+      <p class="small text-muted mb-2">These photos rotate in the large banner at the top of the Home page (every 3.5 seconds). Add at least 2 photos for the slideshow to change. With no photos, the coloured slides are shown. Wide (landscape) photos look best.</p>
+      <label class="btn btn-success mb-0">Upload banner photos<input type="file" accept="image/*" multiple hidden onchange="GP.bannerUpload(this)"></label></div></div>
+      <div class="row g-3">${(S.banners || []).map((b, i) => `<div class="col-6 col-md-3"><div class="tile" style="background:url('${b}') center/cover"></div>
+        <button class="btn btn-sm btn-outline-danger mt-1 w-100" onclick="GP.delBanner(${i})">Remove</button></div>`).join("") || "<p>No banner photos yet.</p>"}</div>`,
     prj: () => `<div class="card card-gp mb-3"><div class="card-body"><h5>Add project</h5><div class="row g-2">
       <div class="col-md-4"><input id="p_title" class="form-control" placeholder="Title"></div><div class="col-md-2"><input id="p_year" class="form-control" placeholder="2026-27"></div>
       <div class="col-md-3"><input id="p_cat" class="form-control" placeholder="Category"></div><div class="col-md-3"><input id="p_loc" class="form-control" placeholder="Location"></div>
@@ -322,14 +389,18 @@
       $("viewerBody").innerHTML = `<p><span class="badge text-bg-success">${esc(e.category)}</span> ${esc(e.date)} ${esc(e.time)} • ${esc(e.location)}</p><p>${esc(e.desc)}</p>
         <p><b>Organiser:</b> ${esc(e.organizer)}<br><b>Supporters:</b> ${esc(e.supporters || "—")}</p>
         ${(e.photos || []).map(p => `<img src="${p}" class="img-fluid mb-2 rounded">`).join("")}
+        ${mediaSlots(e)}
         <a href="#/chat" data-bs-dismiss="modal" onclick="window._ch='e${e.id}'">Join event discussion</a>`;
-      new bootstrap.Modal($("viewer")).show();
+      fillMedia($("viewerBody"));
+      bootstrap.Modal.getOrCreateInstance($("viewer")).show();
     },
     photo(id, k) {
       const e = S.events.find(x => x.id === id);
+      const hasAny = (e.photos || []).length || (e.media || []).length;
       $("viewerTitle").textContent = e.name + " (" + e.date + ")";
-      $("viewerBody").innerHTML = (e.photos && e.photos.length ? e.photos.map(p => `<img src="${p}" class="img-fluid mb-2 rounded">`).join("") : `<div class="tile" style="${grad(id)};height:260px;font-size:5rem">${e.icon}</div>`) + `<p class="mt-2">${esc(e.desc)}</p>`;
-      new bootstrap.Modal($("viewer")).show();
+      $("viewerBody").innerHTML = (hasAny ? (e.photos || []).map(p => `<img src="${p}" class="img-fluid mb-2 rounded">`).join("") + mediaSlots(e) : `<div class="tile" style="${grad(id)};height:260px;font-size:5rem">${e.icon}</div>`) + `<p class="mt-2">${esc(e.desc)}</p>`;
+      fillMedia($("viewerBody"));
+      bootstrap.Modal.getOrCreateInstance($("viewer")).show();
     },
     addSuggestion() {
       if (!val("s_title") || !val("s_desc")) return alert("Title and description are required.");
@@ -400,7 +471,33 @@
       log("Event added: " + val("n_name")); save(); route();
     },
     toggleEv(id) { const e = S.events.find(x => x.id === id); e.status = e.status === "approved" ? "pending" : "approved"; log(`Event ${id} ${e.status}`); save(); route(); },
-    delEv(id) { if (!confirm("Delete this event?")) return; S.events = S.events.filter(x => x.id !== id); log("Event deleted " + id); save(); route(); },
+    mediaUpload(id, inp) {
+      const f = inp.files[0]; inp.value = ""; if (!f) return;
+      const kind = mediaKind(f);
+      if (!kind) return alert("Please choose a video (MP4, MOV, WEBM) or audio (MP3, M4A, WAV) file.");
+      if (f.size > MAX_MEDIA_MB * 1024 * 1024) return alert(`This file is ${(f.size / 1048576).toFixed(0)} MB. The limit is ${MAX_MEDIA_MB} MB. Please compress or trim it.`);
+      MDB.put(f).then(key => {
+        const e = S.events.find(x => x.id === id);
+        (e.media = e.media || []).push({ key, kind, name: f.name });
+        log(`${kind === "audio" ? "Audio" : "Video"} added to event ${id}: ${f.name}`); save(); route();
+        alert((kind === "audio" ? "Audio" : "Video") + " added.");
+      }).catch(err => alert("Could not save the file. The browser may be out of storage space.\n" + ((err && err.message) || "")));
+    },
+    delMedia(id, i) {
+      if (!confirm("Remove this file?")) return;
+      const e = S.events.find(x => x.id === id), m = e.media.splice(i, 1)[0];
+      MDB.del(m.key).catch(() => {}); log("Media removed from event " + id); save(); route();
+    },
+    bannerUpload(inp) {
+      const files = [...inp.files].filter(f => /^image\//.test(f.type)); inp.value = ""; if (!files.length) return;
+      let left = files.length;
+      files.forEach(f => resizeImage(f, 1400, url => {
+        (S.banners = S.banners || []).push(url);
+        if (--left === 0) { log(`Homepage banner: ${files.length} photo(s) added`); save(); route(); alert("Banner photo(s) added. Open Home to see them."); }
+      }));
+    },
+    delBanner(i) { if (!confirm("Remove this banner photo?")) return; S.banners.splice(i, 1); log("Homepage banner removed"); save(); route(); },
+    delEv(id) { if (!confirm("Delete this event?")) return; (S.events.find(x => x.id === id).media || []).forEach(m => MDB.del(m.key).catch(() => {})); S.events = S.events.filter(x => x.id !== id); log("Event deleted " + id); save(); route(); },
     photoUpload(id, inp) {
       const f = inp.files[0]; if (!f) return;
       const img = new Image(), fr = new FileReader();
@@ -430,9 +527,18 @@
     },
     backup() { dl("gram_panchayat_backup.json", JSON.stringify(S), "application/json"); log("Backup downloaded"); save(); },
     restore(inp) { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { const d = JSON.parse(r.result); if (!d.village || !d.events) throw 0; S = d; log("Backup restored"); save(); route(); } catch (e) { alert("Invalid backup file."); } }; r.readAsText(f); },
-    reset() { if (!confirm("Erase all local data and restore sample data?")) return; localStorage.clear(); S = JSON.parse(JSON.stringify(SEED)); route(); }
+    reset() { if (!confirm("Erase all local data and restore sample data?")) return; localStorage.clear(); MDB.clear().catch(() => {}); S = JSON.parse(JSON.stringify(SEED)); route(); }
   };
   function dl(name, text, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+
+  // Stop playback and free memory when the viewer closes.
+  $("viewer").addEventListener("hidden.bs.modal", () => { $("viewerBody").innerHTML = ""; mediaUrls.forEach(u => URL.revokeObjectURL(u)); mediaUrls = []; });
+  // Start the banner slideshow every time Home is shown. Bootstrap's data-bs-ride only
+  // auto-starts on the first page load, not when the router re-renders the page.
+  AFTER.home = () => {
+    const h = $("hero"); if (!h || h.querySelectorAll(".carousel-item").length < 2) return;
+    new bootstrap.Carousel(h, { interval: 3500, ride: "carousel", pause: false, wrap: true }).cycle();
+  };
 
   window.addEventListener("hashchange", route);
   route();
